@@ -1,5 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Heart, HelpCircle, Lock, Music, Radio, RefreshCw, Settings, ShieldAlert, VideoOff, Volume2, VolumeX } from 'lucide-react';
+import React, { useEffect, useRef, useState, useCallback } from 'react';
+import {
+  AlertTriangle,
+  Camera,
+  Heart,
+  HelpCircle,
+  Lock,
+  Music,
+  Radio,
+  RefreshCw,
+  Settings,
+  ShieldAlert,
+  VideoOff,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { CenterKeyOverlay } from './CenterKeyOverlay';
 import { GestureDetector } from '../gestures/GestureDetector';
@@ -27,12 +41,13 @@ export const FullScreenCameraStage: React.FC = () => {
     setNumHandsDetected,
     isAudioReady,
     initAudio,
+    masterVolume,
+    setMasterVolume,
     activeTab,
     setActiveTab,
     setIsSettingsOpen,
     setIsOnboardingOpen,
     recordLooperEvent,
-    synthEngine,
   } = useApp();
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -44,16 +59,41 @@ export const FullScreenCameraStage: React.FC = () => {
 
   const [prevLeftIsMinor, setPrevLeftIsMinor] = useState(false);
   const [showPermissionGuide, setShowPermissionGuide] = useState(false);
-  const [volumeFeedback, setVolumeFeedback] = useState<{ text: string; val: number } | null>(null);
-  const [currentMasterVolume, setCurrentMasterVolume] = useState(80);
+  const [showVolumeSlider, setShowVolumeSlider] = useState(false);
+  const [lastNonZeroVol, setLastNonZeroVol] = useState(100);
 
-  const lastVolAdjustTimeRef = useRef<number>(0);
+  // Auto-hide floating controls after 3.5 seconds of inactivity
+  const [areControlsVisible, setAreControlsVisible] = useState(true);
+  const hideControlsTimerRef = useRef<any>(null);
+
+  const resetControlsTimer = useCallback(() => {
+    setAreControlsVisible(true);
+    if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
+    hideControlsTimerRef.current = setTimeout(() => {
+      setAreControlsVisible(false);
+    }, 3500);
+  }, []);
+
+  useEffect(() => {
+    resetControlsTimer();
+    const handleActivity = () => resetControlsTimer();
+    window.addEventListener('mousemove', handleActivity, { passive: true });
+    window.addEventListener('touchstart', handleActivity, { passive: true });
+    window.addEventListener('click', handleActivity, { passive: true });
+
+    return () => {
+      if (hideControlsTimerRef.current) clearTimeout(hideControlsTimerRef.current);
+      window.removeEventListener('mousemove', handleActivity);
+      window.removeEventListener('touchstart', handleActivity);
+      window.removeEventListener('click', handleActivity);
+    };
+  }, [resetControlsTimer]);
 
   useEffect(() => {
     gestureMapper.current.setRootKey(rootKey);
   }, [rootKey]);
 
-  // Cleanly stop any existing stream
+  // Cleanly stop existing stream
   const releaseCameraStream = () => {
     if (animFrameIdRef.current) {
       cancelAnimationFrame(animFrameIdRef.current);
@@ -76,7 +116,6 @@ export const FullScreenCameraStage: React.FC = () => {
 
   // Robust Camera Startup for Mobile & Desktop
   const startCamera = async (mode = facingMode) => {
-    // Check if navigator.mediaDevices exists
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
       if (!window.isSecureContext && !isLocal) {
@@ -94,7 +133,7 @@ export const FullScreenCameraStage: React.FC = () => {
       if (!isAudioReady) await initAudio();
       await trackerService.current.init();
 
-      // Mobile-friendly constraints without strict min dimensions
+      // Mobile-friendly constraints
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: mode,
@@ -142,7 +181,6 @@ export const FullScreenCameraStage: React.FC = () => {
       } else if (name === 'NotReadableError' || name === 'TrackStartError') {
         setCameraStatus('in_use');
       } else if (name === 'OverconstrainedError') {
-        // Fallback for strict camera constraints on certain mobile phones
         try {
           const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
           streamRef.current = fallbackStream;
@@ -164,7 +202,7 @@ export const FullScreenCameraStage: React.FC = () => {
     }
   };
 
-  // Resize canvas to window size
+  // Resize canvas smoothly on orientation change or window resize without restarting stream/audio
   useEffect(() => {
     const handleResize = () => {
       if (canvasRef.current) {
@@ -173,7 +211,11 @@ export const FullScreenCameraStage: React.FC = () => {
       }
     };
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+    };
   }, []);
 
   // Frame Processing Loop
@@ -204,7 +246,7 @@ export const FullScreenCameraStage: React.FC = () => {
     setNumHandsDetected(numHands);
 
     let detectedLeft: LeftHandState | null = null;
-    let detectedRight: (RightHandState & { isThumbsUp?: boolean; isThumbsDown?: boolean }) | null = null;
+    let detectedRight: RightHandState | null = null;
 
     if (landmarksList && landmarksList.length > 0) {
       landmarksList.forEach((landmarks, index) => {
@@ -253,10 +295,10 @@ export const FullScreenCameraStage: React.FC = () => {
           const y = p.y * height;
 
           ctx.beginPath();
-          ctx.arc(x, y, idx === 8 || idx === 12 || idx === 4 ? 6 : 3.5, 0, 2 * Math.PI);
+          ctx.arc(x, y, idx === 8 || idx === 12 || idx === 4 ? 5.5 : 3, 0, 2 * Math.PI);
           ctx.fillStyle = actualHandedness === 'Left' ? '#ec4899' : '#06b6d4';
           ctx.shadowColor = actualHandedness === 'Left' ? '#ec4899' : '#06b6d4';
-          ctx.shadowBlur = 10;
+          ctx.shadowBlur = 8;
           ctx.fill();
           ctx.shadowBlur = 0;
         });
@@ -269,7 +311,7 @@ export const FullScreenCameraStage: React.FC = () => {
           drawHandTag(
             ctx,
             palmX,
-            palmY + 40,
+            palmY + 36,
             `LEFT: ${detectedLeft.sargamName} (${detectedLeft.degreeName}) • ${detectedLeft.wristTiltLabel}`,
             '#a855f7'
           );
@@ -277,31 +319,12 @@ export const FullScreenCameraStage: React.FC = () => {
           drawHandTag(
             ctx,
             palmX,
-            palmY + 40,
-            `RIGHT: ${detectedRight.voicingLabel} • ${detectedRight.volumePercent}% VOL • ${detectedRight.toneLabel}`,
+            palmY + 36,
+            `RIGHT: ${detectedRight.voicingLabel} • ${detectedRight.volumePercent}% EXPR`,
             '#06b6d4'
           );
         }
       });
-    }
-
-    // Handle Thumbs Up / Down Volume Gesture Adjustments
-    if (detectedRight) {
-      const now = performance.now();
-      const rHand: RightHandState = detectedRight;
-      if (rHand.isThumbsUp && now - lastVolAdjustTimeRef.current > 200) {
-        lastVolAdjustTimeRef.current = now;
-        const nextVol = Math.min(100, currentMasterVolume + 5);
-        setCurrentMasterVolume(nextVol);
-        synthEngine.setLiveVolume(nextVol / 100);
-        setVolumeFeedback({ text: '👍 VOLUME UP', val: nextVol });
-      } else if (rHand.isThumbsDown && now - lastVolAdjustTimeRef.current > 200) {
-        lastVolAdjustTimeRef.current = now;
-        const nextVol = Math.max(0, currentMasterVolume - 5);
-        setCurrentMasterVolume(nextVol);
-        synthEngine.setLiveVolume(nextVol / 100);
-        setVolumeFeedback({ text: '👎 VOLUME DOWN', val: nextVol });
-      }
     }
 
     // Update Musical State & Synthesizer
@@ -316,27 +339,36 @@ export const FullScreenCameraStage: React.FC = () => {
   };
 
   const drawHandTag = (ctx: CanvasRenderingContext2D, x: number, y: number, text: string, color: string) => {
-    ctx.font = '700 11px JetBrains Mono, monospace';
+    ctx.font = '700 10px JetBrains Mono, monospace';
     const textWidth = ctx.measureText(text).width;
     ctx.fillStyle = 'rgba(6, 8, 16, 0.88)';
     ctx.strokeStyle = color;
     ctx.lineWidth = 1.5;
     ctx.shadowColor = color;
-    ctx.shadowBlur = 12;
+    ctx.shadowBlur = 10;
     ctx.beginPath();
-    ctx.roundRect(x - textWidth / 2 - 10, y - 10, textWidth + 20, 22, 6);
+    ctx.roundRect(x - textWidth / 2 - 8, y - 9, textWidth + 16, 19, 5);
     ctx.fill();
     ctx.stroke();
     ctx.shadowBlur = 0;
 
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
-    ctx.fillText(text, x, y + 5);
+    ctx.fillText(text, x, y + 4);
+  };
+
+  const toggleMute = () => {
+    if (masterVolume > 0) {
+      setLastNonZeroVol(masterVolume);
+      setMasterVolume(0);
+    } else {
+      setMasterVolume(lastNonZeroVol || 100);
+    }
   };
 
   return (
     <div className="fixed inset-0 w-screen h-screen bg-[#040508] overflow-hidden select-none">
-      {/* Full-Screen Video Element */}
+      {/* Full-Screen Edge-to-Edge Video Element */}
       <video
         ref={videoRef}
         playsInline
@@ -353,44 +385,41 @@ export const FullScreenCameraStage: React.FC = () => {
         className="absolute inset-0 w-full h-full object-cover pointer-events-none z-10"
       />
 
-      {/* CENTER 60% TRANSLUCENT SARGAM KEY OVERLAY */}
+      {/* CENTER 60% TRANSLUCENT SARGAM KEY OVERLAY (Always visible) */}
       <CenterKeyOverlay />
 
-      {/* FLOATING LIVE VOLUME GESTURE TOAST */}
-      {volumeFeedback && (
-        <div className="absolute top-36 right-6 z-30 pointer-events-none glass-panel-glow px-4 py-2 rounded-2xl border border-cyan-400/50 bg-slate-950/90 text-cyan-300 font-mono text-xs shadow-2xl flex items-center space-x-2 animate-fadeIn">
-          {volumeFeedback.val === 0 ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-cyan-400" />}
-          <span className="font-bold">{volumeFeedback.text}: {volumeFeedback.val}%</span>
-        </div>
-      )}
-
-      {/* TOP FLOATING MINIMAL HUD */}
-      <header className="absolute top-0 left-0 right-0 z-30 p-3 sm:p-4 flex items-center justify-between pointer-events-auto bg-gradient-to-b from-black/80 via-black/40 to-transparent">
+      {/* TOP FLOATING MINIMAL HUD (Safe-Area Inset Aware) */}
+      <header
+        style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
+        className={`absolute top-0 left-0 right-0 z-30 px-3 sm:px-4 pb-2 flex items-center justify-between pointer-events-auto bg-gradient-to-b from-black/80 via-black/40 to-transparent transition-opacity duration-500 ${
+          areControlsVisible ? 'opacity-100' : 'opacity-40 hover:opacity-100'
+        }`}
+      >
         {/* Brand & Key Selector */}
-        <div className="flex items-center space-x-3">
-          <div className="flex items-center space-x-2">
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-indigo-600 p-0.5 shadow-lg shadow-cyan-500/25">
-              <div className="w-full h-full bg-slate-950 rounded-[10px] flex items-center justify-center">
-                <Music className="w-4 h-4 text-cyan-300 animate-pulse" />
+        <div className="flex items-center space-x-2 sm:space-x-3">
+          <div className="flex items-center space-x-1.5 sm:space-x-2">
+            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-indigo-600 p-0.5 shadow-lg shadow-cyan-500/25">
+              <div className="w-full h-full bg-slate-950 rounded-[9px] flex items-center justify-center">
+                <Music className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300 animate-pulse" />
               </div>
             </div>
             <div>
-              <div className="flex items-center space-x-1.5">
-                <span className="font-black text-sm tracking-wider font-mono bg-gradient-to-r from-cyan-300 to-indigo-200 bg-clip-text text-transparent">
+              <div className="flex items-center space-x-1 sm:space-x-1.5">
+                <span className="font-black text-xs sm:text-sm tracking-wider font-mono bg-gradient-to-r from-cyan-300 to-indigo-200 bg-clip-text text-transparent">
                   AIRKEYS
                 </span>
-                <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-indigo-950/80 text-pink-300 border border-pink-500/30 flex items-center space-x-1">
+                <span className="text-[8px] sm:text-[9px] font-mono px-1 py-0.2 rounded bg-indigo-950/80 text-pink-300 border border-pink-500/30 flex items-center space-x-0.5">
                   <span>🦊</span>
-                  <span className="font-bold">Made by Foxy</span>
+                  <span className="font-bold">Foxy</span>
                 </span>
               </div>
-              <div className="text-[10px] text-slate-400 font-mono hidden sm:block">Play beyond the keys.</div>
+              <div className="text-[9px] text-slate-400 font-mono hidden md:block">Play beyond the keys.</div>
             </div>
           </div>
 
           {/* Root Key Selector */}
-          <div className="glass-panel px-2.5 py-1 rounded-xl border border-slate-700/60 bg-slate-950/80 flex items-center space-x-1 text-xs">
-            <span className="text-slate-400 text-[10px] font-mono">KEY:</span>
+          <div className="glass-panel px-2 py-0.5 sm:py-1 rounded-xl border border-slate-700/60 bg-slate-950/80 flex items-center space-x-1 text-[11px] sm:text-xs">
+            <span className="text-slate-400 text-[9px] sm:text-[10px] font-mono">KEY:</span>
             <select
               value={rootKey}
               onChange={(e) => setRootKey(e.target.value as NoteName)}
@@ -405,66 +434,156 @@ export const FullScreenCameraStage: React.FC = () => {
           </div>
         </div>
 
-        {/* Top Right Navigation & Settings */}
-        <div className="flex items-center space-x-2">
-          {/* Learn Indian Songs Tab */}
+        {/* Top Right Quick Controls: Dedicated Volume Slider + Settings */}
+        <div className="flex items-center space-x-1.5 sm:space-x-2.5">
+          {/* Dedicated Inline Volume Slider (Desktop & Tablet) */}
+          <div className="hidden sm:flex items-center space-x-2 glass-panel px-3 py-1.5 rounded-xl border border-slate-700/60 bg-slate-950/85">
+            <button
+              onClick={toggleMute}
+              className="text-slate-400 hover:text-cyan-300 transition"
+              title={masterVolume === 0 ? 'Unmute' : 'Mute'}
+            >
+              {masterVolume === 0 ? (
+                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
+              )}
+            </button>
+            <input
+              type="range"
+              min="0"
+              max="200"
+              step="1"
+              value={masterVolume}
+              onChange={(e) => setMasterVolume(Number(e.target.value))}
+              className="w-20 md:w-28 h-1.5 rounded-lg bg-slate-800 accent-cyan-400 cursor-pointer"
+            />
+            <span className={`font-mono text-[10px] font-bold w-12 text-right ${masterVolume > 100 ? 'text-amber-300' : 'text-cyan-300'}`}>
+              {masterVolume}/200
+            </span>
+          </div>
+
+          {/* Mobile Volume Control Popover Trigger */}
+          <div className="relative sm:hidden">
+            <button
+              onClick={() => setShowVolumeSlider(!showVolumeSlider)}
+              className={`px-2 py-1 rounded-xl border text-[11px] font-bold font-mono transition flex items-center space-x-1 ${
+                showVolumeSlider || masterVolume > 100
+                  ? 'bg-amber-500/25 border-amber-400/60 text-amber-300'
+                  : 'glass-panel border-slate-700/60 text-slate-300 hover:text-cyan-300 bg-slate-950/80'
+              }`}
+              title="Volume Control (0 - 200)"
+            >
+              {masterVolume === 0 ? (
+                <VolumeX className="w-3.5 h-3.5 text-rose-400" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
+              )}
+              <span className="font-mono text-[10px]">{masterVolume}</span>
+            </button>
+
+            {/* Mobile Popover Volume Slider */}
+            {showVolumeSlider && (
+              <div className="absolute top-10 right-0 z-50 w-56 p-3 rounded-2xl glass-panel-glow border border-cyan-500/40 bg-slate-950/95 shadow-2xl space-y-2 animate-fadeIn font-mono">
+                <div className="flex items-center justify-between text-[11px]">
+                  <div className="flex items-center space-x-1.5">
+                    <button onClick={toggleMute} className="text-cyan-400">
+                      {masterVolume === 0 ? <VolumeX className="w-3.5 h-3.5 text-rose-400" /> : <Volume2 className="w-3.5 h-3.5" />}
+                    </button>
+                    <span className="text-slate-400 font-bold">VOLUME</span>
+                  </div>
+                  <span className={`font-bold ${masterVolume > 100 ? 'text-amber-300' : 'text-cyan-300'}`}>
+                    {masterVolume} / 200
+                  </span>
+                </div>
+
+                <input
+                  type="range"
+                  min="0"
+                  max="200"
+                  step="1"
+                  value={masterVolume}
+                  onChange={(e) => setMasterVolume(Number(e.target.value))}
+                  className="w-full h-2 rounded-lg bg-slate-800 accent-cyan-400 cursor-pointer"
+                />
+
+                <div className="flex justify-between text-[9px] text-slate-500">
+                  <span>0 (Mute)</span>
+                  <span className="text-cyan-400 font-semibold">100</span>
+                  <span className="text-amber-400 font-semibold">200 (Boost)</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Onboarding Guide */}
+          <button
+            onClick={() => setIsOnboardingOpen(true)}
+            className="p-1.5 sm:p-2 rounded-xl glass-panel border border-slate-700/60 text-slate-300 hover:text-cyan-300 bg-slate-950/80 transition"
+            title="How AirKeys Works"
+          >
+            <HelpCircle className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
+
+          {/* Settings */}
+          <button
+            onClick={() => setIsSettingsOpen(true)}
+            className="p-1.5 sm:p-2 rounded-xl glass-panel border border-slate-700/60 text-slate-300 hover:text-cyan-300 bg-slate-950/80 transition"
+            title="Settings"
+          >
+            <Settings className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* BOTTOM FLOATING CONTROLS (Safe-Area Inset Aware with 3.5s Auto-Hide) */}
+      <nav
+        style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+        className={`absolute bottom-0 left-0 right-0 z-30 px-3 flex flex-col items-center pointer-events-auto transition-all duration-500 ${
+          areControlsVisible ? 'opacity-100 translate-y-0' : 'opacity-30 hover:opacity-100 translate-y-1'
+        }`}
+      >
+        <div className="flex items-center space-x-2 sm:space-x-3 mb-2">
+          {/* Learn Indian Songs Pill */}
           <button
             onClick={() => setActiveTab(activeTab === 'learn' ? 'synth' : 'learn')}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold font-mono transition flex items-center space-x-1.5 ${
+            className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-2xl border text-xs font-bold font-mono transition shadow-lg flex items-center space-x-1.5 ${
               activeTab === 'learn'
-                ? 'bg-amber-500/40 text-amber-200 border-amber-300 shadow-lg shadow-amber-500/40 ring-1 ring-amber-400/50'
-                : 'glass-panel border-slate-700/60 text-slate-300 hover:text-amber-300 bg-slate-950/80'
+                ? 'bg-amber-500/40 text-amber-200 border-amber-300 shadow-amber-500/30 ring-1 ring-amber-400/50'
+                : 'glass-panel border-slate-700/60 text-slate-300 hover:text-amber-300 bg-slate-950/85 backdrop-blur-md'
             }`}
           >
             <span>🇮🇳</span>
             <span>Learn Songs</span>
           </button>
 
-          {/* Looper Tab */}
+          {/* 4-Track Looper Pill */}
           <button
             onClick={() => setActiveTab(activeTab === 'looper' ? 'synth' : 'looper')}
-            className={`px-3 py-1.5 rounded-xl border text-xs font-bold font-mono transition flex items-center space-x-1.5 ${
+            className={`px-3 py-1.5 sm:px-4 sm:py-2 rounded-2xl border text-xs font-bold font-mono transition shadow-lg flex items-center space-x-1.5 ${
               activeTab === 'looper'
-                ? 'bg-cyan-500/30 text-cyan-300 border-cyan-400 shadow-md shadow-cyan-500/30'
-                : 'glass-panel border-slate-700/60 text-slate-300 hover:text-cyan-300 bg-slate-950/80'
+                ? 'bg-cyan-500/35 text-cyan-300 border-cyan-400 shadow-cyan-500/30 ring-1 ring-cyan-400/50'
+                : 'glass-panel border-slate-700/60 text-slate-300 hover:text-cyan-300 bg-slate-950/85 backdrop-blur-md'
             }`}
           >
             <Radio className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">4-Track Looper</span>
-          </button>
-
-          {/* Onboarding Guide */}
-          <button
-            onClick={() => setIsOnboardingOpen(true)}
-            className="p-2 rounded-xl glass-panel border border-slate-700/60 text-slate-300 hover:text-cyan-300 bg-slate-950/80 transition"
-            title="How AirKeys Works"
-          >
-            <HelpCircle className="w-4 h-4" />
-          </button>
-
-          {/* Settings */}
-          <button
-            onClick={() => setIsSettingsOpen(true)}
-            className="p-2 rounded-xl glass-panel border border-slate-700/60 text-slate-300 hover:text-cyan-300 bg-slate-950/80 transition"
-            title="Settings"
-          >
-            <Settings className="w-4 h-4" />
+            <span>4-Track Looper</span>
           </button>
         </div>
-      </header>
 
-      {/* BOTTOM FLOATING BRAND BADGE */}
-      <footer className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none flex items-center space-x-2 text-[10px] font-mono text-slate-500 bg-slate-950/60 px-3 py-1 rounded-full border border-slate-800/60 backdrop-blur-sm">
-        <span>AirKeys Spatial Synthesizer</span>
-        <span>•</span>
-        <span className="text-pink-400 font-bold flex items-center space-x-1">
-          <span>Made with</span>
-          <Heart className="w-2.5 h-2.5 text-rose-500 fill-current inline mx-0.5" />
-          <span>by Foxy 🦊</span>
-        </span>
-      </footer>
+        {/* Minimal Footer Brand */}
+        <div className="text-[9px] font-mono text-slate-500 bg-slate-950/60 px-3 py-0.5 rounded-full border border-slate-800/60 backdrop-blur-sm flex items-center space-x-1">
+          <span>AirKeys</span>
+          <span>•</span>
+          <span className="text-pink-400 font-bold flex items-center space-x-0.5">
+            <span>Made with</span>
+            <Heart className="w-2 h-2 text-rose-500 fill-current inline mx-0.5" />
+            <span>by Foxy 🦊</span>
+          </span>
+        </div>
+      </nav>
 
-      {/* CAMERA OFFLINE / PERMISSION ERROR OVERLAYS */}
+      {/* CAMERA OFFLINE / PERMISSION / INSECURE OVERLAYS */}
       {(!isCameraActive || cameraStatus !== 'ready') && (
         <div className="absolute inset-0 z-40 flex flex-col items-center justify-center p-6 text-center space-y-4 bg-slate-950/95 backdrop-blur-xl animate-fadeIn">
           {cameraStatus === 'requesting' ? (
@@ -549,7 +668,7 @@ export const FullScreenCameraStage: React.FC = () => {
               </div>
               <h3 className="text-lg font-bold text-rose-300 font-mono">HTTPS REQUIRED ON MOBILE</h3>
               <p className="text-xs text-slate-300 max-w-md mx-auto">
-                Mobile browsers (Chrome & Safari) block camera permissions over plain HTTP network IPs (<code className="text-pink-300">http://192.168.x.x</code>).<br /><br />
+                Mobile browsers block camera permissions over plain HTTP network IPs (<code className="text-pink-300">http://192.168.x.x</code>).<br /><br />
                 Please open the URL using <strong>https://</strong> (e.g. <code className="text-cyan-300">https://192.168.x.x:5173</code>) and accept the local certificate to allow camera access.
               </p>
               <button

@@ -16,6 +16,8 @@ export const SettingsModal: React.FC = () => {
     setNotationSystem,
     preset,
     setPreset,
+    masterVolume,
+    setMasterVolume,
     isMirrored,
     setIsMirrored,
     facingMode,
@@ -159,6 +161,36 @@ export const SettingsModal: React.FC = () => {
                 <span className="text-xs font-bold">{p.label}</span>
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* 4. Master Volume Range (0..200) */}
+        <div className="space-y-2 border-t border-slate-800 pt-3">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-bold uppercase text-amber-400 flex items-center space-x-1.5">
+              <span>🔊</span>
+              <span>Master Output Volume</span>
+            </label>
+            <span className={`text-xs font-bold font-mono ${masterVolume > 100 ? 'text-amber-300' : 'text-cyan-300'}`}>
+              {masterVolume} / 200
+            </span>
+          </div>
+
+          <div className="p-3 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-1.5">
+            <input
+              type="range"
+              min="0"
+              max="200"
+              step="1"
+              value={masterVolume}
+              onChange={(e) => setMasterVolume(Number(e.target.value))}
+              className="w-full h-2 rounded-lg bg-slate-800 accent-cyan-400 cursor-pointer"
+            />
+            <div className="flex justify-between text-[10px] text-slate-400 font-mono">
+              <span>0 (Silent)</span>
+              <span className="text-cyan-400 font-bold">100 (Standard Max)</span>
+              <span className="text-amber-400 font-bold">200 (Headroom Boost)</span>
+            </div>
           </div>
         </div>
 

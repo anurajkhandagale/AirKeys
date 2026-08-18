@@ -4,6 +4,7 @@ import { LooperOverlay } from './components/LooperOverlay';
 import { IndianLearnOverlay } from './components/IndianLearnOverlay';
 import { OnboardingModal } from './components/OnboardingModal';
 import { SettingsModal } from './components/SettingsModal';
+import { DebugMonitor } from './components/DebugMonitor';
 
 export const App: React.FC = () => {
   return (
@@ -18,6 +19,9 @@ export const App: React.FC = () => {
       {/* Modals */}
       <OnboardingModal />
       <SettingsModal />
+
+      {/* Development-Only Diagnostics Monitor */}
+      <DebugMonitor />
     </div>
   );
 };

@@ -36,7 +36,7 @@ export interface LeftHandState {
 
 export interface RightHandState {
   voicing: ChordVoicingType;
-  voicingLabel: string; // "SINGLE", "INTERVAL", "TRIAD", "7TH", "FULL", "VOL UP", "VOL DOWN"
+  voicingLabel: string; // "SINGLE", "INTERVAL", "TRIAD", "7TH", "FULL"
   raisedCount: number;
   verticalHeight: number; // 0.0 (bottom) .. 1.0 (top)
   volumePercent: number; // 0 .. 100
@@ -46,8 +46,6 @@ export interface RightHandState {
   palmX: number;
   palmY: number;
   confidence: number;
-  isThumbsUp?: boolean;
-  isThumbsDown?: boolean;
 }
 
 export interface LiveMusicalState {

@@ -151,12 +151,12 @@ export class GestureDetector {
   }
 
   /**
-   * Analyzes Right Hand landmarks (Voicing, Vertical Height Expression, Volume Gestures, Wrist Tone)
+   * Analyzes Right Hand landmarks (Voicing, Vertical Height Expression, Wrist Tone)
    */
   public static analyzeRightHand(
     landmarks: NormalizedLandmark[],
     isMirrored = true
-  ): RightHandState & { isThumbsUp: boolean; isThumbsDown: boolean } {
+  ): RightHandState {
     const thumbExt = isThumbExtended(landmarks);
     const indexExt = isFingerExtended(landmarks, LANDMARKS.INDEX_FINGER_TIP, LANDMARKS.INDEX_FINGER_PIP, LANDMARKS.INDEX_FINGER_MCP);
     const middleExt = isFingerExtended(landmarks, LANDMARKS.MIDDLE_FINGER_TIP, LANDMARKS.MIDDLE_FINGER_PIP, LANDMARKS.MIDDLE_FINGER_MCP);
@@ -173,25 +173,11 @@ export class GestureDetector {
 
     const raisedCount = fingers.filter((f) => f.isRaised).length;
 
-    // Detect Thumbs Up / Thumbs Down Volume Gestures
-    const thumbTip = landmarks[4] || { x: 0, y: 0 };
-    const thumbMcp = landmarks[2] || { x: 0, y: 0 };
-    const otherFingersClosed = !indexExt.isExtended && !middleExt.isExtended && !ringExt.isExtended && !pinkyExt.isExtended;
-
-    const isThumbsUp = otherFingersClosed && (thumbTip.y < thumbMcp.y - 0.06);
-    const isThumbsDown = otherFingersClosed && (thumbTip.y > thumbMcp.y + 0.06);
-
-    // Voicing determination from finger count
+    // Voicing determination directly from finger count
     let voicing: ChordVoicingType = 'single';
     let voicingLabel = 'SINGLE';
 
-    if (isThumbsUp) {
-      voicing = 'single';
-      voicingLabel = '👍 VOL UP';
-    } else if (isThumbsDown) {
-      voicing = 'single';
-      voicingLabel = '👎 VOL DOWN';
-    } else if (raisedCount === 1) {
+    if (raisedCount === 1) {
       voicing = 'single';
       voicingLabel = 'SINGLE (SOLO)';
     } else if (raisedCount === 2) {
@@ -247,8 +233,6 @@ export class GestureDetector {
       palmX,
       palmY,
       confidence: 0.9,
-      isThumbsUp,
-      isThumbsDown,
     };
   }
 }

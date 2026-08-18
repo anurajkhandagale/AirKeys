@@ -13,8 +13,12 @@ export class GestureMapper {
   private lastMode: ScaleMode = 'major';
   private lastVoicing = '';
   private lastTriggerTime = 0;
-  private cooldownMs = 120;
+  private cooldownMs = 90; // Responsive triggering with minimum jitter debounce
   private isCurrentlyPlaying = false;
+
+  // State change caching to avoid unnecessary React re-renders
+  private lastDispatchedState: string = '';
+  private lastDispatchTime = 0;
 
   constructor() {
     this.synthEngine = SynthEngine.getInstance();
@@ -31,41 +35,46 @@ export class GestureMapper {
   ): void {
     const now = performance.now();
 
-    // If Right hand has 0 fingers raised or no right hand -> silence
+    // If Right hand has 0 fingers raised or no right hand -> Silence
     if (!rightHand || rightHand.raisedCount === 0) {
       if (this.isCurrentlyPlaying) {
         this.synthEngine.releaseAll();
         this.isCurrentlyPlaying = false;
-        callbacks.onMusicalStateChange({
+        this.lastDegree = -1;
+
+        const silentState: LiveMusicalState = {
           rootKey: this.rootKey,
           mode: leftHand?.isMinor ? 'minor' : 'major',
           scaleDegree: leftHand?.scaleDegree || 1,
-          chordName: 'Silent (No Right Hand)',
+          chordName: 'Ready • Raise hands in camera',
           chordNotes: [],
           sargamLabel: '--',
           activeFinger: leftHand?.activeFingerLabel || 'NONE',
           volume: 0,
           filterCutoff: 4500,
           isPlaying: false,
-        });
+        };
+
+        this.lastDispatchedState = JSON.stringify({ isPlaying: false, scaleDegree: silentState.scaleDegree });
+        callbacks.onMusicalStateChange(silentState);
       }
       return;
     }
 
-    // Default Left Hand to I (Root) and Major if only Right hand is visible
+    // Left hand defines scale degree (1..8 / Sa..Sa') & mode (Major/Minor)
     const degree = leftHand ? leftHand.scaleDegree : 1;
     const mode: ScaleMode = leftHand && leftHand.isMinor ? 'minor' : 'major';
     const voicing = rightHand.voicing;
     const volume = rightHand.verticalHeight;
     const filterCutoff = rightHand.filterCutoffHz;
 
-    // Check if chord structure changed
+    // Check if musical note/chord state changed
     const chordSignature = `${degree}-${mode}-${voicing}`;
-    const shouldRetrigger =
+    const isNewChord =
       !this.isCurrentlyPlaying ||
       chordSignature !== `${this.lastDegree}-${this.lastMode}-${this.lastVoicing}`;
 
-    if (shouldRetrigger && now - this.lastTriggerTime > this.cooldownMs) {
+    if (isNewChord && now - this.lastTriggerTime > this.cooldownMs) {
       this.lastDegree = degree;
       this.lastMode = mode;
       this.lastVoicing = voicing;
@@ -73,7 +82,7 @@ export class GestureMapper {
       this.isCurrentlyPlaying = true;
     }
 
-    // Update Tone.js sound (continuous parameters volume & filter apply without retrigger stutter)
+    // Continuous audio updates without resetting voices
     const result = this.synthEngine.updateGestureChord(
       this.rootKey,
       mode,
@@ -83,22 +92,31 @@ export class GestureMapper {
       filterCutoff
     );
 
-    const liveState: LiveMusicalState = {
-      rootKey: this.rootKey,
-      mode,
-      scaleDegree: degree,
-      chordName: result.chordName,
-      chordNotes: result.notes,
-      sargamLabel: result.sargamLabel,
-      activeFinger: leftHand ? leftHand.activeFingerLabel : 'NONE',
-      volume,
-      filterCutoff,
-      isPlaying: true,
-    };
+    // Only dispatch React state update if key musical properties changed or on throttled interval (250ms)
+    const stateKey = `${this.rootKey}_${mode}_${degree}_${result.chordName}_${leftHand?.activeFingerLabel}_${this.isCurrentlyPlaying}`;
+    const timeSinceLastDispatch = now - this.lastDispatchTime;
 
-    callbacks.onMusicalStateChange(liveState);
+    if (stateKey !== this.lastDispatchedState || timeSinceLastDispatch > 250) {
+      this.lastDispatchedState = stateKey;
+      this.lastDispatchTime = now;
 
-    if (callbacks.onLoopEvent) {
+      const liveState: LiveMusicalState = {
+        rootKey: this.rootKey,
+        mode,
+        scaleDegree: degree,
+        chordName: result.chordName,
+        chordNotes: result.notes,
+        sargamLabel: result.sargamLabel,
+        activeFinger: leftHand ? leftHand.activeFingerLabel : 'NONE',
+        volume,
+        filterCutoff,
+        isPlaying: true,
+      };
+
+      callbacks.onMusicalStateChange(liveState);
+    }
+
+    if (callbacks.onLoopEvent && isNewChord) {
       callbacks.onLoopEvent({
         type: 'chord',
         notes: result.notes,
@@ -111,5 +129,7 @@ export class GestureMapper {
   public release(): void {
     this.synthEngine.releaseAll();
     this.isCurrentlyPlaying = false;
+    this.lastDegree = -1;
+    this.lastDispatchedState = '';
   }
 }

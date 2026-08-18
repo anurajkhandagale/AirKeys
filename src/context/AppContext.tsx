@@ -35,10 +35,12 @@ interface AppContextType {
   liveState: LiveMusicalState;
   setLiveState: (state: LiveMusicalState) => void;
 
-  // Audio Engine
+  // Audio Engine & Master Volume (0..200)
   synthEngine: SynthEngine;
   preset: InstrumentPreset;
   setPreset: (p: InstrumentPreset) => void;
+  masterVolume: number;
+  setMasterVolume: (vol: number) => void;
   isAudioReady: boolean;
   initAudio: () => Promise<void>;
 
@@ -101,6 +103,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return (localStorage.getItem('ak_preset') as InstrumentPreset) || 'soft-synth';
   });
 
+  // User Master Volume (0..200)
+  const [masterVolume, setMasterVolumeState] = useState<number>(() => {
+    const saved = localStorage.getItem('ak_masterVolume');
+    return saved !== null ? Math.max(0, Math.min(200, Number(saved))) : 100;
+  });
+
   // Live state
   const [liveState, setLiveState] = useState<LiveMusicalState>({
     rootKey: 'C',
@@ -120,9 +128,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [isMirrored, setIsMirrored] = useState(true);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
-  const [trackingFps, setTrackingFps] = useState(0);
-  const [numHandsDetected, setNumHandsDetected] = useState(0);
+  const [trackingFps, setTrackingFpsState] = useState(0);
+  const [numHandsDetected, setNumHandsDetectedState] = useState(0);
   const [isAudioReady, setIsAudioReady] = useState(false);
+
+  // Throttled metric updates to prevent React from re-rendering at 60 FPS
+  const lastFpsUpdateRef = useRef<number>(0);
+  const setTrackingFps = useCallback((fps: number) => {
+    const now = performance.now();
+    if (now - lastFpsUpdateRef.current > 600) {
+      lastFpsUpdateRef.current = now;
+      setTrackingFpsState(fps);
+    }
+  }, []);
+
+  const lastHandsRef = useRef<number>(0);
+  const setNumHandsDetected = useCallback((n: number) => {
+    if (lastHandsRef.current !== n) {
+      lastHandsRef.current = n;
+      setNumHandsDetectedState(n);
+    }
+  }, []);
 
   // Multi-Track Looper
   const [tracks, setTracks] = useState<LooperTrack[]>([
@@ -157,15 +183,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('ak_preset', p);
   }, [synthEngine]);
 
+  const setMasterVolume = useCallback((vol: number) => {
+    const clamped = Math.max(0, Math.min(200, vol));
+    setMasterVolumeState(clamped);
+    synthEngine.setUserMasterVolume(clamped);
+    localStorage.setItem('ak_masterVolume', clamped.toString());
+  }, [synthEngine]);
+
   const initAudio = useCallback(async () => {
     try {
       await synthEngine.init();
       synthEngine.setPreset(preset);
+      synthEngine.setUserMasterVolume(masterVolume);
       setIsAudioReady(true);
     } catch (e) {
-      console.error('Audio init error:', e);
+      console.error('[AirKeys] Audio init error:', e);
     }
-  }, [synthEngine, preset]);
+  }, [synthEngine, preset, masterVolume]);
+
+  // Handle mobile interruptions (tab switch, lock screen, orientation change)
+  useEffect(() => {
+    const handleVisibilityChange = async () => {
+      if (document.visibilityState === 'visible' && isAudioReady) {
+        await synthEngine.ensureRunning();
+      }
+    };
+
+    const handleFocus = async () => {
+      if (isAudioReady) {
+        await synthEngine.ensureRunning();
+      }
+    };
+
+    const handleTouchOrInteraction = async () => {
+      if (isAudioReady && !synthEngine.isReady()) {
+        await synthEngine.ensureRunning();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pageshow', handleVisibilityChange);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('touchstart', handleTouchOrInteraction, { passive: true });
+    window.addEventListener('click', handleTouchOrInteraction, { passive: true });
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pageshow', handleVisibilityChange);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('touchstart', handleTouchOrInteraction);
+      window.removeEventListener('click', handleTouchOrInteraction);
+    };
+  }, [isAudioReady, synthEngine]);
 
   // Looper Functions
   const startRecordingTrack = useCallback((trackId: number) => {
@@ -267,6 +336,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         synthEngine,
         preset,
         setPreset,
+        masterVolume,
+        setMasterVolume,
         isAudioReady,
         initAudio,
         cameraStatus,
