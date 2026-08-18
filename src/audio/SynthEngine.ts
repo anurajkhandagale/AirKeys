@@ -7,7 +7,7 @@ export class SynthEngine {
   private synth: Tone.PolySynth | null = null;
   private masterVolumeNode: Tone.Volume | null = null;
   private limiter: Tone.Limiter | null = null;
-  private reverb: Tone.Reverb | null = null;
+  private reverb: Tone.Freeverb | null = null;
   private filter: Tone.Filter | null = null;
   private delay: Tone.FeedbackDelay | null = null;
   private analyser: Tone.Analyser | null = null;
@@ -47,18 +47,12 @@ export class SynthEngine {
     this.analyser = new Tone.Analyser('waveform', 512);
     this.masterVolumeNode.connect(this.analyser);
 
-    // 4. Reverb node (subtle ambient acoustic space)
-    this.reverb = new Tone.Reverb({
-      decay: 2.5,
-      wet: 0.3,
-      preDelay: 0.01,
+    // 4. Lightweight algorithmic Freeverb (extremely fast and lag-free on mobile)
+    this.reverb = new Tone.Freeverb({
+      roomSize: 0.65,
+      dampening: 3500,
+      wet: 0.22,
     });
-    // Generate reverb impulse response
-    try {
-      await this.reverb.generate();
-    } catch (e) {
-      console.warn('[AirKeys Synth] Reverb generate warning:', e);
-    }
 
     // 5. Feedback Delay node
     this.delay = new Tone.FeedbackDelay({

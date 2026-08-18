@@ -115,20 +115,28 @@ export class HandTrackerService {
     }
   }
 
+  private lastDetectionTime = 0;
+
   /**
-   * Process a single video frame synchronously
+   * Process a single video frame with intelligent throttling for mobile efficiency
    */
   public detectVideoFrame(videoElement: HTMLVideoElement): HandLandmarksResult | null {
     if (!this.handLandmarker || this.status !== 'ready') return null;
     if (videoElement.readyState < 2 || videoElement.videoWidth === 0 || videoElement.videoHeight === 0) return null;
 
+    const now = performance.now();
+    // Throttle ML inference to max 35 FPS (28ms) to keep mobile main thread completely free
+    if (now - this.lastDetectionTime < 28) {
+      return null;
+    }
+
     const currentTime = videoElement.currentTime;
     if (currentTime === this.lastVideoTime) {
-      return null; // Same frame, skip
+      return null; // Same video frame, skip
     }
     this.lastVideoTime = currentTime;
+    this.lastDetectionTime = now;
 
-    const now = performance.now();
     this.frameCount++;
     if (now - this.lastFpsCalculation >= 1000) {
       this.currentFps = Math.round((this.frameCount * 1000) / (now - this.lastFpsCalculation));
