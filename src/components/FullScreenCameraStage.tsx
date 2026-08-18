@@ -74,11 +74,16 @@ export const FullScreenCameraStage: React.FC = () => {
     gestureMapper.current.release();
   };
 
-  // Robust Camera Startup
+  // Robust Camera Startup for Mobile & Desktop
   const startCamera = async (mode = facingMode) => {
-    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    if (!window.isSecureContext && !isLocal) {
-      setCameraStatus('insecure');
+    // Check if navigator.mediaDevices exists
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+      if (!window.isSecureContext && !isLocal) {
+        setCameraStatus('insecure');
+        return;
+      }
+      setCameraStatus('unavailable');
       return;
     }
 
@@ -89,11 +94,12 @@ export const FullScreenCameraStage: React.FC = () => {
       if (!isAudioReady) await initAudio();
       await trackerService.current.init();
 
+      // Mobile-friendly constraints without strict min dimensions
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
-          width: { ideal: 1920, min: 640 },
-          height: { ideal: 1080, min: 480 },
           facingMode: mode,
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
         },
         audio: false,
       });
@@ -135,6 +141,22 @@ export const FullScreenCameraStage: React.FC = () => {
         setCameraStatus('unavailable');
       } else if (name === 'NotReadableError' || name === 'TrackStartError') {
         setCameraStatus('in_use');
+      } else if (name === 'OverconstrainedError') {
+        // Fallback for strict camera constraints on certain mobile phones
+        try {
+          const fallbackStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          streamRef.current = fallbackStream;
+          if (videoRef.current) {
+            videoRef.current.srcObject = fallbackStream;
+            await videoRef.current.play();
+            setIsCameraActive(true);
+            setCameraStatus('ready');
+            if (animFrameIdRef.current) cancelAnimationFrame(animFrameIdRef.current);
+            animFrameIdRef.current = requestAnimationFrame(loop);
+          }
+        } catch (fallbackErr) {
+          setCameraStatus('unavailable');
+        }
       } else {
         setCameraStatus('denied');
       }
@@ -312,13 +334,6 @@ export const FullScreenCameraStage: React.FC = () => {
     ctx.fillText(text, x, y + 5);
   };
 
-  useEffect(() => {
-    startCamera('user');
-    return () => {
-      releaseCameraStream();
-    };
-  }, []);
-
   return (
     <div className="fixed inset-0 w-screen h-screen bg-[#040508] overflow-hidden select-none">
       {/* Full-Screen Video Element */}
@@ -459,7 +474,7 @@ export const FullScreenCameraStage: React.FC = () => {
               </div>
               <h3 className="text-lg font-bold text-slate-100 font-mono">CAMERA ACCESS</h3>
               <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                Allow camera access to play AirKeys.<br />Opening camera...
+                Allow camera access in your browser to play AirKeys.<br />Opening camera...
               </p>
             </div>
           ) : cameraStatus === 'denied' ? (
@@ -469,29 +484,29 @@ export const FullScreenCameraStage: React.FC = () => {
               </div>
               <h3 className="text-lg font-bold text-rose-300 font-mono">CAMERA ACCESS BLOCKED</h3>
               <p className="text-xs text-slate-300 max-w-md mx-auto">
-                AirKeys needs camera access to detect your hands in real time. Please click the camera icon in your browser URL bar to allow access.
+                AirKeys needs camera access to detect your hands in real time. Please tap the lock/camera icon in your mobile browser address bar to allow camera access.
               </p>
               <div className="flex items-center justify-center space-x-3 pt-2">
                 <button
                   onClick={() => startCamera(facingMode)}
-                  className="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs tracking-wider shadow-lg shadow-cyan-500/30 flex items-center space-x-1.5"
+                  className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs tracking-wider shadow-lg shadow-cyan-500/30 flex items-center space-x-1.5"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>TRY AGAIN</span>
                 </button>
                 <button
                   onClick={() => setShowPermissionGuide(!showPermissionGuide)}
-                  className="px-4 py-2 rounded-xl bg-slate-900 text-slate-300 hover:text-slate-100 border border-slate-700 text-xs font-bold"
+                  className="px-4 py-2.5 rounded-xl bg-slate-900 text-slate-300 hover:text-slate-100 border border-slate-700 text-xs font-bold"
                 >
                   HOW TO ENABLE
                 </button>
               </div>
               {showPermissionGuide && (
                 <div className="p-3 rounded-2xl bg-slate-900/90 border border-slate-800 text-[11px] text-slate-300 text-left max-w-sm mx-auto space-y-1">
-                  <div className="font-bold text-cyan-300">How to allow camera in browser:</div>
-                  <div>1. Click the lock/tune icon left of the URL.</div>
-                  <div>2. Toggle <strong>Camera</strong> to <strong>Allow</strong>.</div>
-                  <div>3. Click <strong>Try Again</strong> above.</div>
+                  <div className="font-bold text-cyan-300">How to allow on Mobile:</div>
+                  <div>1. Tap the <strong>🔒 Lock / Page Settings</strong> icon next to the URL.</div>
+                  <div>2. Tap <strong>Permissions</strong> → <strong>Camera</strong> → <strong>Allow</strong>.</div>
+                  <div>3. Tap <strong>Try Again</strong> above.</div>
                 </div>
               )}
             </div>
@@ -502,11 +517,11 @@ export const FullScreenCameraStage: React.FC = () => {
               </div>
               <h3 className="text-lg font-bold text-amber-300 font-mono">CAMERA NOT AVAILABLE</h3>
               <p className="text-xs text-slate-300 max-w-md mx-auto">
-                No compatible camera was found on your device. Please connect a webcam and retry.
+                No compatible camera was detected. Please make sure your camera is connected and enabled.
               </p>
               <button
                 onClick={() => startCamera(facingMode)}
-                className="px-5 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
+                className="px-5 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
               >
                 RETRY
               </button>
@@ -518,11 +533,11 @@ export const FullScreenCameraStage: React.FC = () => {
               </div>
               <h3 className="text-lg font-bold text-amber-300 font-mono">CAMERA BUSY</h3>
               <p className="text-xs text-slate-300 max-w-md mx-auto">
-                Another application (Zoom, Teams, Meet) may be using your camera. Please close other camera apps and click retry.
+                Another app may be using your camera. Please close other camera apps and retry.
               </p>
               <button
                 onClick={() => startCamera(facingMode)}
-                className="px-5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs"
+                className="px-5 py-2.5 rounded-xl bg-cyan-500 text-slate-950 font-bold text-xs"
               >
                 RETRY
               </button>
@@ -532,14 +547,27 @@ export const FullScreenCameraStage: React.FC = () => {
               <div className="w-16 h-16 rounded-2xl bg-rose-500/20 text-rose-400 border border-rose-500/40 flex items-center justify-center mx-auto">
                 <Lock className="w-8 h-8" />
               </div>
-              <h3 className="text-lg font-bold text-rose-300 font-mono">HTTPS REQUIRED</h3>
+              <h3 className="text-lg font-bold text-rose-300 font-mono">HTTPS REQUIRED ON MOBILE</h3>
               <p className="text-xs text-slate-300 max-w-md mx-auto">
-                Browser security standards require HTTPS or localhost to access camera devices.
+                Mobile browsers (Chrome & Safari) block camera permissions over plain HTTP network IPs (<code className="text-pink-300">http://192.168.x.x</code>).<br /><br />
+                Please open the URL using <strong>https://</strong> (e.g. <code className="text-cyan-300">https://192.168.x.x:5173</code>) and accept the local certificate to allow camera access.
               </p>
+              <button
+                onClick={() => {
+                  if (window.location.protocol === 'http:' && window.location.hostname !== 'localhost') {
+                    window.location.href = window.location.href.replace('http:', 'https:');
+                  } else {
+                    startCamera(facingMode);
+                  }
+                }}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 text-slate-950 font-bold text-xs"
+              >
+                SWITCH TO HTTPS & RETRY
+              </button>
             </div>
           ) : (
             <div className="space-y-3">
-              <div className="w-16 h-16 rounded-2xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 flex items-center justify-center mx-auto">
+              <div className="w-16 h-16 rounded-2xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/40 flex items-center justify-center mx-auto shadow-lg shadow-cyan-500/20">
                 <Camera className="w-8 h-8" />
               </div>
               <h3 className="text-lg font-bold text-slate-100 font-mono">Welcome to AirKeys</h3>
@@ -549,9 +577,9 @@ export const FullScreenCameraStage: React.FC = () => {
               <div className="text-[11px] font-mono text-pink-300 font-bold">Made with ❤️ by Foxy 🦊</div>
               <button
                 onClick={() => startCamera(facingMode)}
-                className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 text-slate-950 font-bold text-xs tracking-wider shadow-lg shadow-cyan-500/30 transition"
+                className="px-7 py-3 rounded-2xl bg-gradient-to-r from-cyan-500 via-sky-400 to-indigo-600 hover:from-cyan-400 text-slate-950 font-black text-sm tracking-wider shadow-xl shadow-cyan-500/30 transition transform active:scale-95"
               >
-                START PLAYING
+                START PLAYING & ENABLE CAMERA
               </button>
             </div>
           )}
